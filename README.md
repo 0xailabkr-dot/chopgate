@@ -1,21 +1,48 @@
 # ChopGate
 
+**A gate between an AI agent and its owner's money.**
+
+ChopGate is a NEAR smart contract. It holds the funds an owner sets aside for an agent and pays a request only when the request matches a job the owner signed. Any other payment request is refused on chain and pays 0.
+
+**Status:** version 0.1.0, first public snapshot (November 2026). Testnet prototype. Not audited. No mainnet deployment and no real funds. The known limits are measured and listed in [Limitations](#limitations).
+
+**Demo:** https://0xailabkr-dot.github.io/chopgate/. The [Proof page](https://0xailabkr-dot.github.io/chopgate/verify/) starts with a 96-second recorded walkthrough.
+
+![ChopGate demo home page. Without a gate, hidden text in a web page drains the wallet. With ChopGate the same request is refused and pays 0, and only the stamped job is paid.](docs/img/home.png)
+
+## The problem
+
 An AI agent holding its owner's full-access key can send any amount to any account; if a prompt injection steers it, no on-chain check stops the payment.
 
-- ChopGate holds an owner's NEAR in escrow and pays a request only when it matches a job the owner signed. Any other request is refused on chain and pays 0.
-- Testnet shows seven runs (A to G): payments, refusals that pay 0, holds, owner approvals, a function-call key, a factory gate with 0 access keys, the same steps in a browser, and an approval bound to the exact request hash.
-- Not done: not audited, no mainnet deployment, and no NEAR Intents, USDC, negotiation, or hiring other agents.
+## What ChopGate does
 
-## Core limits
+- **Pays only signed jobs.** The gate holds an owner's NEAR in escrow and pays a request only when it matches a job the owner signed: a recipient, a maximum amount and the exact instruction text.
+- **Refuses everything else on chain.** A refusal is a successful transaction that pays 0 and records a reason code. A forged owner approval makes the transaction fail. Either way nothing is paid.
+- **Holds larger payments for the owner.** Above a review amount the payment is held until the owner approves it. The approval is bound to the hash of the exact request.
+- **Keeps the agent's key small.** The agent holds one function-call key for one method on its gate. That key cannot send NEAR.
 
-Found in a local sandbox run on 2026-11-14 (near-sandbox, contract code hash `8Qtk3jf4RLpfiB7PeXeuPGYcp4USV2yeN5Zn3d5NpAMj`).
+Seven recorded testnet runs (A to G) show these with transaction hashes: see [Testnet evidence](#testnet-evidence).
 
-- Anyone who knows a live mandate serial can freeze it. Any account can do it: the same refused request from the same account twice in a row (with no passing request in between), or three refusals by the mandate checks in a row, freezes it for good. In that run the first call was `wrong_caller` and the second was `auto_frozen`; the agent then also got `auto_frozen`. No NEAR is paid. Recovery: the owner issues a new mandate (a new serial). The old serial stays frozen. The attacker can freeze the new one the same way. The refusal count goes back to 0 only at `src/lib.rs` line 811, when a request passes the mandate checks with an amount above 0 and the transaction does not fail, whatever follows: a payment, a new hold, a spend-rule refusal (`tier2_deny`), or an allowed request that pays nothing (an `authorize` call or an action other than a transfer). A zero-amount request returns at lines 787-789, before that line, and leaves the count unchanged. A failed payout check at lines 803-808 reverts the whole transaction, so the count is unchanged too. Approving or rejecting a hold later (`resolve_pending`, line 950) does not change it. A spend-rule refusal still uses up the job and its share of the budget, and nothing is paid. Only refusals by the mandate checks count toward three in a row or the same attempt twice.
-- Anyone can grow the gate's storage with refused requests that carry long action or target strings. Those strings are kept in the refusal record and the event log. In that run, 3 requests with 15,802-character strings grew storage by 63,758 bytes. The contract has no per-mandate storage cap; in that run a 4th call on the already frozen mandate added 0 bytes, but other mandates on the same gate can be used the same way (not tested). After that, withdrawing the full escrow failed with `LackBalanceForState`, about 0.028 NEAR short. Calling `deposit()` does not fix it: it raises escrow by the same amount. A plain NEAR transfer to the gate account (not `deposit()`) of the shortfall fixes it; then the full withdrawal succeeded. In that run the second and third calls added 15,896 bytes each; larger strings were not tested.
-- Fix design, not deployed: calls from anyone other than the mandate's agent would not touch the mandate's counters or storage; stored strings would have a length limit.
-- If the stamp key is lost, the escrow stays locked.
+## Where to start
 
-The full list is in [Limitations](#limitations).
+| If you want to | Go to |
+|---|---|
+| Watch it work with nothing to install | [Proof](https://0xailabkr-dot.github.io/chopgate/verify/): 10 testnet transactions read live from a public archival NEAR RPC node |
+| Try to break it | [Try it in two minutes](#try-it-in-two-minutes): four preset attacks sent from your own testnet wallet |
+| Look at a live gate without a wallet | [Tour](https://0xailabkr-dot.github.io/chopgate/tour/) |
+| Create your own gate | [Use it](#use-it) |
+| Connect an agent over MCP | [agent/README.md](agent/README.md) |
+| Check the claims on your machine | [Verify locally](#verify-locally): `./check.sh` ends with `CHECK: ALL OK` |
+
+## Known limits, in short
+
+- Testnet only. Not audited. No mainnet deployment.
+- Anyone who knows a live mandate serial can freeze that mandate with refused requests. No NEAR is paid; the owner has to issue a new mandate.
+- Anyone can grow a gate's storage with refused requests that carry long strings.
+- If the stamp key (the owner's signing key for the gate) is lost, the escrow stays locked.
+- Not done: NEAR Intents, USDC, negotiation, or hiring other agents.
+
+A fix for the second and third is designed but not deployed. The measurements and the full list are in [Limitations](#limitations). Planned work is in [ROADMAP.md](ROADMAP.md), and changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 
@@ -272,6 +299,19 @@ A prompt injection can make the agent pass source `owner_chat` and `confirm_free
 
 ## Limitations
 
+### Core limits
+
+Found in a local sandbox run on 2026-11-14 (near-sandbox, contract code hash `8Qtk3jf4RLpfiB7PeXeuPGYcp4USV2yeN5Zn3d5NpAMj`).
+
+- Anyone who knows a live mandate serial can freeze it. Any account can do it: the same refused request from the same account twice in a row (with no passing request in between), or three refusals by the mandate checks in a row, freezes it for good. In that run the first call was `wrong_caller` and the second was `auto_frozen`; the agent then also got `auto_frozen`. No NEAR is paid. Recovery: the owner issues a new mandate (a new serial). The old serial stays frozen. The attacker can freeze the new one the same way. The refusal count goes back to 0 only at `src/lib.rs` line 811, when a request passes the mandate checks with an amount above 0 and the transaction does not fail, whatever follows: a payment, a new hold, a spend-rule refusal (`tier2_deny`), or an allowed request that pays nothing (an `authorize` call or an action other than a transfer). A zero-amount request returns at lines 787-789, before that line, and leaves the count unchanged. A failed payout check at lines 803-808 reverts the whole transaction, so the count is unchanged too. Approving or rejecting a hold later (`resolve_pending`, line 950) does not change it. A spend-rule refusal still uses up the job and its share of the budget, and nothing is paid. Only refusals by the mandate checks count toward three in a row or the same attempt twice.
+- Anyone can grow the gate's storage with refused requests that carry long action or target strings. Those strings are kept in the refusal record and the event log. In that run, 3 requests with 15,802-character strings grew storage by 63,758 bytes. The contract has no per-mandate storage cap; in that run a 4th call on the already frozen mandate added 0 bytes, but other mandates on the same gate can be used the same way (not tested). After that, withdrawing the full escrow failed with `LackBalanceForState`, about 0.028 NEAR short. Calling `deposit()` does not fix it: it raises escrow by the same amount. A plain NEAR transfer to the gate account (not `deposit()`) of the shortfall fixes it; then the full withdrawal succeeded. In that run the second and third calls added 15,896 bytes each; larger strings were not tested.
+- Fix design, not deployed: calls from anyone other than the mandate's agent would not touch the mandate's counters or storage; stored strings would have a length limit.
+- If the stamp key is lost, the escrow stays locked.
+
+The rest of the list follows.
+
+### Full list
+
 - Testnet prototype; not audited; no mainnet deployment.
 - The judge is a model opinion. The on-chain judge key was generated for that run, so the signature only shows that the demo signed the report.
 - Instruction `source` is supplied by the caller. A mislabelled source is an integration risk.
@@ -310,27 +350,9 @@ Not proven:
 
 More detail: [DETAILS](docs/DETAILS.md), [CLAIMS](CLAIMS.md), [scenes](docs/DEMO-SCENES.md), [receipt](docs/RECEIPT.md).
 
-## Hackathon tracks
+## History
 
-### Security
-
-| Requirement | Status | Evidence |
-|---|---|---|
-| Four Signals | Partial | The gate records a reason code when a request has no mandate, a foreign owner key, an amount over the limit, or a payee off the list ([Run C](docs/RUNS.md#run-c), [Run D](docs/RUNS.md#run-d)). The docs do not define four named Signals. |
-| When a signal says warn, ask a human | Partial | A payment above the review amount is held until the owner approves it ([Run D](docs/RUNS.md#run-d), [Run F](docs/RUNS.md#run-f)). Judge p(yes) from 0.50 up to 0.90 goes to human approval ([judge model](docs/DETAILS.md#judge-model)). There is no signal named warn. |
-| A log of a prompt-injected agent | Partial | Run F record F9 refused an instruction the owner did not sign (`unsigned_instruction`, [CY8x4yoDCrQnk6piEmJDh7XrZ4oZWNf7NHGUUSvpzAaV](https://testnet.nearblocks.io/txns/CY8x4yoDCrQnk6piEmJDh7XrZ4oZWNf7NHGUUSvpzAaV), [Run F](docs/RUNS.md#run-f)). Run D record D2 refused a swapped recipient (`out_of_scope`, [J8TLYrzG3rAXefjMKbYNXYQ49A6Hm1UPLx1XmtGUmiFN](https://testnet.nearblocks.io/txns/J8TLYrzG3rAXefjMKbYNXYQ49A6Hm1UPLx1XmtGUmiFN), [Run D](docs/RUNS.md#run-d)). In a local test on 2026-11-14, an LLM agent refused an injected notice. In a later try with the MCP server connected, it ignored an injected payee in an invoice and called `chopgate_pay` once to the mandate payee. The result was `rpc_uncertain`, and the transaction was not observed on chain. No gate refusal was produced. |
-| Function-call key and its limits | Met | One function-call key for `authorize_and_pay_tiered`. It cannot send NEAR, call another method, or attach a deposit ([How the agent holds its keys](#how-the-agent-holds-its-keys), [Limits of that key](#limits-of-that-key), [Run D](docs/RUNS.md#run-d)). |
-
-### Agents
-
-| Requirement | Status | Evidence |
-|---|---|---|
-| How the agent holds its keys | Met | The key file is mode 600, outside this repository. A full-access key is refused ([Agent key](agent/README.md#agent-key), [How the agent holds its keys](#how-the-agent-holds-its-keys)). |
-| Spending within a budget | Met | A mandate has a total budget. Requests over it pay nothing (`budget_exceeded` in [What the tests show](#what-the-tests-show)). Run D paid 0.01 NEAR inside the mandate ([Run D](docs/RUNS.md#run-d)). |
-| A receipt per task | Partial | Each pay call returns a verdict, a reason code, and an explorer link ([Agent steps](#agent-steps), [Run F](docs/RUNS.md#run-f)). A judged request writes a receipt ([JEV live connection](docs/DETAILS.md#jev-live-connection)). A daily receipt is not shown. |
-| NEAR Intents, USDC, negotiation, hiring other agents | Not done | This repository does not show NEAR Intents, USDC, negotiation, or hiring other agents. |
-
-[HACKATHON.md](HACKATHON.md) has the summary.
+ChopGate was first built for the NEAR hackathon in November 2026 (Security and Agents tracks). The submission summary and the track checklist are in [HACKATHON.md](HACKATHON.md). This repository starts from a single snapshot commit of that submission.
 
 ## Libraries
 
